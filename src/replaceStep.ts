@@ -238,7 +238,7 @@ export function suggestReplaceStep(
     !preventJoin?.(markAfter.attrs, { id: markId, ...extraAttrs })
   ) {
     const nodeAfterEnd = stepTo + nodeAfter.nodeSize;
-    trackedTransaction.removeMark(stepTo, nodeAfterEnd, markAfter.type);
+    trackedTransaction.removeMark(stepTo, nodeAfterEnd, markAfter);
     trackedTransaction.addMark(
       stepTo,
       nodeAfterEnd,
@@ -247,12 +247,14 @@ export function suggestReplaceStep(
     if (markAfter.type === deletion) {
       const insertionNode =
         trackedTransaction.doc.resolve(nodeAfterEnd).nodeAfter;
-      if (insertionNode && insertion.isInSet(insertionNode.marks)) {
+      const insertionMark =
+        insertionNode && insertion.isInSet(insertionNode.marks);
+      if (insertionNode && insertionMark) {
         const insertionNodeEnd = nodeAfterEnd + insertionNode.nodeSize;
         trackedTransaction.removeMark(
           nodeAfterEnd,
           insertionNodeEnd,
-          insertion,
+          insertionMark,
         );
         trackedTransaction.addMark(
           nodeAfterEnd,

@@ -1,16 +1,22 @@
-import { type MarkType, type ResolvedPos } from "prosemirror-model";
+import { type Mark, type MarkType, type ResolvedPos } from "prosemirror-model";
 import { getSuggestionMarks } from "./utils.js";
+import { type SuggestionId } from "./generateId.js";
 
 export function findSuggestionMarkEnd(
   $pos: ResolvedPos,
   markType: MarkType,
   crossBoundaries = false,
+  suggestionId?: SuggestionId,
 ) {
   const { blockBoundarySuggestion } = getSuggestionMarks($pos.doc.type.schema);
 
-  const initialMark = ($pos.nodeAfter ?? $pos.nodeBefore)?.marks.find(
-    (mark) => mark.type === markType,
-  );
+  // With an id, follow only that suggestion's mark: other marks of the
+  // same type may belong to overlapping suggestions.
+  const isMatch = (mark: Mark) =>
+    mark.type === markType &&
+    (suggestionId === undefined || mark.attrs["id"] === suggestionId);
+
+  const initialMark = ($pos.nodeAfter ?? $pos.nodeBefore)?.marks.find(isMatch);
 
   if (!initialMark) {
     return $pos.pos;
@@ -23,7 +29,7 @@ export function findSuggestionMarkEnd(
     let $markEndPos = $pos.doc.resolve(markEndPos);
     for (let i = $markEndPos.index(); i < $markEndPos.parent.childCount; i++) {
       const sibling = $markEndPos.parent.child(i);
-      if (!markType.isInSet(sibling.marks)) return markEndPos;
+      if (!sibling.marks.some(isMatch)) return markEndPos;
       markEndPos += sibling.nodeSize;
     }
 
@@ -57,7 +63,7 @@ export function findSuggestionMarkEnd(
         return markEndPos;
       }
       markEndPos = beforeCousin;
-      if (markType.isInSet($beforeCousin.nodeAfter.marks)) break;
+      if ($beforeCousin.nodeAfter.marks.some(isMatch)) break;
       beforeCousin++;
     }
 

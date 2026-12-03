@@ -455,3 +455,85 @@ describe("revertTrackedChange", () => {
     );
   });
 });
+
+describe("overlapping suggestions of the same type", () => {
+  // Suggestion marks that don't exclude themselves, so that several
+  // suggestions of one type can cover the same text (e.g. concurrent
+  // suggestions in a collaborative editor).
+  const suggestionMarks = addSuggestionMarks({});
+  const overlappingSchema = new Schema({
+    nodes: {
+      doc: { content: "block+" },
+      paragraph: { content: "inline*", group: "block" },
+      text: { group: "inline" },
+    },
+    marks: {
+      ...suggestionMarks,
+      deletion: {
+        ...suggestionMarks.deletion,
+        excludes: "insertion modification",
+      },
+      insertion: {
+        ...suggestionMarks.insertion,
+        excludes: "deletion modification",
+      },
+    },
+  });
+  const b = builders(overlappingSchema);
+
+  // "Hello world": 1 covers "lo wo", 2 covers " worl"; " wo" carries both.
+  function overlapping(type: "deletion" | "insertion") {
+    return b.doc(
+      b.paragraph(
+        "Hel",
+        b[type]({ id: 1 }, "lo", b[type]({ id: 2 }, " wo")),
+        b[type]({ id: 2 }, "rl"),
+        "d",
+      ),
+    );
+  }
+
+  function run(
+    command: typeof applySuggestion,
+    id: number,
+    doc: ReturnType<typeof overlapping>,
+  ) {
+    let state = EditorState.create({ doc });
+    command(id)(state, (tr) => {
+      state = state.apply(tr);
+    });
+    return state.doc;
+  }
+
+  it("revertSuggestion keeps the other suggestion's deletion marks", () => {
+    const result = run(revertSuggestion, 1, overlapping("deletion"));
+    const expected = b.doc(
+      b.paragraph("Hello", b.deletion({ id: 2 }, " worl"), "d"),
+    );
+    assert(eq(result, expected), `Expected ${result} to match ${expected}`);
+  });
+
+  it("applySuggestion deletes only the given suggestion's range", () => {
+    const result = run(applySuggestion, 1, overlapping("deletion"));
+    const expected = b.doc(
+      b.paragraph("Hel", b.deletion({ id: 2 }, "rl"), "d"),
+    );
+    assert(eq(result, expected), `Expected ${result} to match ${expected}`);
+  });
+
+  it("applySuggestion keeps the other suggestion's insertion marks", () => {
+    const result = run(applySuggestion, 1, overlapping("insertion"));
+    const expected = b.doc(
+      b.paragraph("Hello", b.insertion({ id: 2 }, " worl"), "d"),
+    );
+    assert(eq(result, expected), `Expected ${result} to match ${expected}`);
+  });
+
+  it("revertSuggestion deletes only the given suggestion's insertion", () => {
+    const result = run(revertSuggestion, 1, overlapping("insertion"));
+    const expected = b.doc(
+      b.paragraph("Hel", b.insertion({ id: 2 }, "rl"), "d"),
+    );
+    assert(eq(result, expected), `Expected ${result} to match ${expected}`);
+  });
+});

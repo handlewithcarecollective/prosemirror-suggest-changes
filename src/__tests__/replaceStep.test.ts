@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 /* eslint-disable @typescript-eslint/restrict-template-expressions */
-import { Fragment, Schema, Slice } from "prosemirror-model";
+import { Fragment, type Node, Schema, Slice } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { builders, eq } from "prosemirror-test-builder";
 import { type ReplaceStep, replaceStep } from "prosemirror-transform";
@@ -875,6 +875,63 @@ describe("ReplaceStep", () => {
         testBuilders.insertion({ id: "0" }, testBuilders.em("both")),
       ),
     );
+
+    assert(
+      eq(trackedState.doc, expected),
+      `Expected ${trackedState.doc} to match ${expected}`,
+    );
+  });
+
+  it("should only rewrite the joined suggestion's mark when same-type marks overlap", () => {
+    // Suggestion marks that don't exclude themselves, so that several
+    // suggestions of one type can cover the same text.
+    const suggestionMarks = addSuggestionMarks({});
+    const overlappingSchema = new Schema({
+      nodes: {
+        doc: { content: "block+" },
+        paragraph: { content: "inline*", group: "block" },
+        text: { group: "inline" },
+      },
+      marks: {
+        ...suggestionMarks,
+        deletion: {
+          ...suggestionMarks.deletion,
+          excludes: "insertion modification",
+        },
+        insertion: {
+          ...suggestionMarks.insertion,
+          excludes: "deletion modification",
+        },
+      },
+    });
+    const del = (id: number) => overlappingSchema.marks.deletion.create({ id });
+    const paragraph = (...content: Node[]) =>
+      overlappingSchema.node("doc", null, [
+        overlappingSchema.node("paragraph", null, content),
+      ]);
+    const text = (value: string, ids: number[]) =>
+      overlappingSchema.text(value, ids.map(del));
+
+    // "ial " is covered by suggestions 2 and 4; the step deletes "it".
+    const doc = paragraph(
+      text("in", [1]),
+      text("it", []),
+      text("ial ", [2, 4]),
+    );
+
+    const step = replaceStep(doc, 3, 5, Slice.empty) as ReplaceStep | null;
+
+    assert(step, "Could not create test ReplaceStep");
+
+    const editorState = EditorState.create({ doc });
+
+    const trackedTransaction = editorState.tr;
+    suggestReplaceStep(trackedTransaction, editorState, doc, step, [], 3);
+
+    const trackedState = editorState.apply(trackedTransaction);
+
+    // Suggestion 2 joins suggestion 1; suggestion 4 keeps its mark.
+    const expected = paragraph(text("init", [1]), text("ial ", [4, 1]));
 
     assert(
       eq(trackedState.doc, expected),
