@@ -30,29 +30,40 @@ function applySuggestionsToTransform(
   to?: number,
 ) {
   const { blockBoundarySuggestion } = getSuggestionMarks(node.type.schema);
+  // Several suggestions of one type can cover the same text when the
+  // schema's suggestion marks don't exclude themselves. With an id, find
+  // and remove only that suggestion's mark; without one, every mark of
+  // the type.
   const toApplyIsInSet =
     suggestionId === undefined
       ? (marks: readonly Mark[]) => markTypeToApply.isInSet(marks)
-      : (marks: readonly Mark[]) => {
-          const mark = markTypeToApply.isInSet(marks);
-          return mark?.attrs["id"] === suggestionId ? mark : undefined;
-        };
+      : (marks: readonly Mark[]) =>
+          marks.find(
+            (mark) =>
+              mark.type === markTypeToApply &&
+              mark.attrs["id"] === suggestionId,
+          );
 
   const toRevertIsInSet =
     suggestionId === undefined
       ? (marks: readonly Mark[]) => markTypeToRevert.isInSet(marks)
-      : (marks: readonly Mark[]) => {
-          const mark = markTypeToRevert.isInSet(marks);
-          return mark?.attrs["id"] === suggestionId ? mark : undefined;
-        };
+      : (marks: readonly Mark[]) =>
+          marks.find(
+            (mark) =>
+              mark.type === markTypeToRevert &&
+              mark.attrs["id"] === suggestionId,
+          );
+
+  const toRemove = (mark: Mark) =>
+    suggestionId === undefined ? markTypeToApply : mark;
 
   const isToApply = toApplyIsInSet(node.marks);
 
   if (isToApply) {
     if (node.isInline) {
-      tr.removeMark(0, node.nodeSize, markTypeToApply);
+      tr.removeMark(0, node.nodeSize, toRemove(isToApply));
     } else {
-      tr.removeNodeMark(0, markTypeToApply);
+      tr.removeNodeMark(0, toRemove(isToApply));
     }
   }
 
@@ -65,10 +76,6 @@ function applySuggestionsToTransform(
     }
     const isToRevert = toRevertIsInSet(child.marks);
     const isToApply = toApplyIsInSet(child.marks);
-    if (!isToRevert && !isToApply) {
-      return true;
-    }
-
     if (isToRevert) {
       const { pos: deletionFrom, deleted } = tr.mapping.mapResult(pos);
       if (deleted) return false;
@@ -76,6 +83,8 @@ function applySuggestionsToTransform(
       const deletionTo = findSuggestionMarkEnd(
         tr.doc.resolve(deletionFrom + child.nodeSize),
         markTypeToRevert,
+        false,
+        suggestionId,
       );
       // check if the previous and the next text part is a space
       // if so, we can delete the whole text part
@@ -97,12 +106,17 @@ function applySuggestionsToTransform(
       return false;
     }
 
+    if (!isToApply) {
+      return true;
+    }
+
     const insertionFrom = tr.mapping.map(pos);
     const insertionTo = insertionFrom + child.nodeSize;
+    const markToRemove = toRemove(isToApply);
     if (child.isInline) {
-      tr.removeMark(insertionFrom, insertionTo, markTypeToApply);
+      tr.removeMark(insertionFrom, insertionTo, markToRemove);
     } else {
-      tr.removeNodeMark(insertionFrom, markTypeToApply);
+      tr.removeNodeMark(insertionFrom, markToRemove);
     }
     return true;
   });
