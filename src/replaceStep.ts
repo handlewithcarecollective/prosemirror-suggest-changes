@@ -189,10 +189,6 @@ export function suggestReplaceStep(
   stepFrom = rebasePos(step.from, prevSteps, trackedTransaction.steps);
   stepTo = rebasePos(step.to, prevSteps, trackedTransaction.steps);
 
-  // TODO: Even if the range doesn't map to a block
-  // range, check whether it contains any whole
-  // blocks, so that we can use node marks on those.
-  //
   // If the deleted range maps precisely to a block
   // range. If they do, add node marks to the nodes
   // in the range, rather than using inline marks
@@ -210,6 +206,32 @@ export function suggestReplaceStep(
       stepFrom,
       stepTo,
       deletion.create({ id: markId, ...extraAttrs }),
+    );
+    // addMark only reaches inline content, so a block that lies
+    // entirely within the range (a horizontal rule, an empty or
+    // full paragraph, a list) would survive the deletion and
+    // block the join on accept. Mark the outermost such blocks
+    // with a node mark instead.
+    trackedTransaction.doc.nodesBetween(
+      stepFrom,
+      stepTo,
+      (node, pos, parent) => {
+        if (
+          node.isBlock &&
+          pos >= stepFrom &&
+          pos + node.nodeSize <= stepTo &&
+          parent?.type.allowsMarkType(deletion)
+        ) {
+          if (!deletion.isInSet(node.marks)) {
+            trackedTransaction.addNodeMark(
+              pos,
+              deletion.create({ id: markId, ...extraAttrs }),
+            );
+          }
+          return false;
+        }
+        return !node.isTextblock;
+      },
     );
   } else {
     trackedTransaction.doc.nodesBetween(

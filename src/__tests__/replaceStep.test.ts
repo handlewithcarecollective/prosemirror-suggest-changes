@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 /* eslint-disable @typescript-eslint/restrict-template-expressions */
-import { Fragment, Schema, Slice } from "prosemirror-model";
+import { Fragment, type Node, Schema, Slice } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { builders, eq } from "prosemirror-test-builder";
 import { type ReplaceStep, replaceStep } from "prosemirror-transform";
 import { assert, describe, it } from "vitest";
 
+import { applySuggestions, revertSuggestions } from "../commands.js";
 import { suggestReplaceStep } from "../replaceStep.js";
 
 import { type TaggedNode, testBuilders } from "../testing/testBuilders.js";
@@ -880,5 +881,142 @@ describe("ReplaceStep", () => {
       eq(trackedState.doc, expected),
       `Expected ${trackedState.doc} to match ${expected}`,
     );
+  });
+
+  it("should mark whole blocks within a deletion with node marks", () => {
+    const doc = testBuilders.doc(
+      testBuilders.paragraph("ab<a>cd"),
+      testBuilders.horizontal_rule(),
+      testBuilders.paragraph(),
+      testBuilders.paragraph("mid"),
+      testBuilders.paragraph("ef<b>gh"),
+    ) as TaggedNode;
+
+    const step = replaceStep(
+      doc,
+      doc.tag["a"]!,
+      doc.tag["b"],
+      Slice.empty,
+    ) as ReplaceStep | null;
+
+    assert(step, "Could not create test ReplaceStep");
+
+    const editorState = EditorState.create({ doc });
+
+    const trackedTransaction = editorState.tr;
+    suggestReplaceStep(trackedTransaction, editorState, doc, step, [], 1);
+
+    const trackedState = editorState.apply(trackedTransaction);
+
+    const expected = testBuilders.doc(
+      testBuilders.blockBoundarySuggestion(
+        { id: 1, type: "deletion" },
+        testBuilders.paragraph("ab", testBuilders.deletion({ id: 1 }, "cd")),
+      ),
+      testBuilders.deletion({ id: 1 }, testBuilders.horizontal_rule()),
+      testBuilders.deletion({ id: 1 }, testBuilders.paragraph()),
+      testBuilders.deletion(
+        { id: 1 },
+        testBuilders.paragraph(testBuilders.deletion({ id: 1 }, "mid")),
+      ),
+      testBuilders.paragraph(testBuilders.deletion({ id: 1 }, "ef"), "gh"),
+    );
+
+    assert(
+      eq(trackedState.doc, expected),
+      `Expected ${trackedState.doc} to match ${expected}`,
+    );
+  });
+
+  describe("deletions across whole blocks", () => {
+    const cases: Record<string, () => Node> = {
+      "a horizontal rule": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.horizontal_rule(),
+          testBuilders.paragraph("ef<b>gh"),
+        ),
+      "two horizontal rules": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.horizontal_rule(),
+          testBuilders.horizontal_rule(),
+          testBuilders.paragraph("ef<b>gh"),
+        ),
+      "an empty paragraph": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.paragraph(),
+          testBuilders.paragraph("ef<b>gh"),
+        ),
+      "a full paragraph": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.paragraph("mid"),
+          testBuilders.paragraph("ef<b>gh"),
+        ),
+      "a list": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.bulletList(
+            testBuilders.listItem(testBuilders.paragraph()),
+          ),
+          testBuilders.paragraph("ef<b>gh"),
+        ),
+      "a range ending right after a horizontal rule": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.horizontal_rule(),
+          testBuilders.paragraph("<b>efgh"),
+        ),
+    };
+
+    for (const [name, build] of Object.entries(cases)) {
+      for (const replacement of ["", "X"]) {
+        it(`should accept and revert ${replacement ? "a replacement" : "a deletion"} across ${name}`, () => {
+          const doc = build() as TaggedNode;
+          const slice = replacement
+            ? new Slice(
+                Fragment.from(testBuilders.schema.text(replacement)),
+                0,
+                0,
+              )
+            : Slice.empty;
+          const step = replaceStep(
+            doc,
+            doc.tag["a"]!,
+            doc.tag["b"],
+            slice,
+          ) as ReplaceStep | null;
+
+          assert(step, "Could not create test ReplaceStep");
+
+          const editorState = EditorState.create({ doc });
+          const direct = editorState.apply(editorState.tr.step(step)).doc;
+
+          const trackedTransaction = editorState.tr;
+          suggestReplaceStep(trackedTransaction, editorState, doc, step, [], 1);
+          const trackedState = editorState.apply(trackedTransaction);
+
+          let accepted: Node | undefined;
+          applySuggestions(trackedState, (tr) => {
+            accepted = trackedState.apply(tr).doc;
+          });
+          let reverted: Node | undefined;
+          revertSuggestions(trackedState, (tr) => {
+            reverted = trackedState.apply(tr).doc;
+          });
+
+          assert(
+            accepted && eq(accepted, direct),
+            `Expected ${accepted} to match ${direct}`,
+          );
+          assert(
+            reverted && eq(reverted, doc),
+            `Expected ${reverted} to match ${doc}`,
+          );
+        });
+      }
+    }
   });
 });
