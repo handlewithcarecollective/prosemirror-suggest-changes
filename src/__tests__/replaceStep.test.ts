@@ -928,6 +928,56 @@ describe("ReplaceStep", () => {
     );
   });
 
+  it("should accept and revert a paste of text, rule, text into a paragraph", () => {
+    const doc = testBuilders.doc(
+      testBuilders.paragraph("ab<a>cd"),
+    ) as TaggedNode;
+
+    const step = replaceStep(
+      doc,
+      doc.tag["a"]!,
+      doc.tag["a"],
+      // "12", a horizontal rule, "34", open at both ends as when
+      // pasting it into the middle of a paragraph
+      new Slice(
+        testBuilders.doc(
+          testBuilders.paragraph("12"),
+          testBuilders.horizontal_rule(),
+          testBuilders.paragraph("34"),
+        ).content,
+        1,
+        1,
+      ),
+    ) as ReplaceStep | null;
+
+    assert(step, "Could not create test ReplaceStep");
+
+    const editorState = EditorState.create({ doc });
+    const direct = editorState.apply(editorState.tr.step(step)).doc;
+
+    const trackedTransaction = editorState.tr;
+    suggestReplaceStep(trackedTransaction, editorState, doc, step, [], 1);
+    const trackedState = editorState.apply(trackedTransaction);
+
+    let accepted: Node | undefined;
+    applySuggestions(trackedState, (tr) => {
+      accepted = trackedState.apply(tr).doc;
+    });
+    let reverted: Node | undefined;
+    revertSuggestions(trackedState, (tr) => {
+      reverted = trackedState.apply(tr).doc;
+    });
+
+    assert(
+      accepted && eq(accepted, direct),
+      `Expected ${accepted} to match ${direct}`,
+    );
+    assert(
+      reverted && eq(reverted, doc),
+      `Expected ${reverted} to match ${doc}`,
+    );
+  });
+
   describe("deletions across whole blocks", () => {
     const cases: Record<string, () => Node> = {
       "a horizontal rule": () =>
@@ -963,6 +1013,13 @@ describe("ReplaceStep", () => {
           ),
           testBuilders.paragraph("ef<b>gh"),
         ),
+      "an empty paragraph and a horizontal rule": () =>
+        testBuilders.doc(
+          testBuilders.paragraph("ab<a>cd"),
+          testBuilders.paragraph(),
+          testBuilders.horizontal_rule(),
+          testBuilders.paragraph("ef<b>gh"),
+        ),
       "a range ending right after a horizontal rule": () =>
         testBuilders.doc(
           testBuilders.paragraph("ab<a>cd"),
@@ -971,17 +1028,19 @@ describe("ReplaceStep", () => {
         ),
     };
 
+    const slices: Record<string, Slice> = {
+      "a deletion": Slice.empty,
+      "a replacement": new Slice(
+        Fragment.from(testBuilders.schema.text("X")),
+        0,
+        0,
+      ),
+    };
+
     for (const [name, build] of Object.entries(cases)) {
-      for (const replacement of ["", "X"]) {
-        it(`should accept and revert ${replacement ? "a replacement" : "a deletion"} across ${name}`, () => {
+      for (const [sliceName, slice] of Object.entries(slices)) {
+        it(`should accept and revert ${sliceName} across ${name}`, () => {
           const doc = build() as TaggedNode;
-          const slice = replacement
-            ? new Slice(
-                Fragment.from(testBuilders.schema.text(replacement)),
-                0,
-                0,
-              )
-            : Slice.empty;
           const step = replaceStep(
             doc,
             doc.tag["a"]!,
